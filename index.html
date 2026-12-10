@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#12243b"><meta name="referrer" content="strict-origin-when-cross-origin"><link rel="manifest" href="/manifest.json"><meta name="description" content="버스와 철도 경로를 함께 설계하는 전국 대중교통 여행 플래너">
+<meta name="theme-color" content="#12243b"><meta name="referrer" content="strict-origin-when-cross-origin"><link rel="manifest" href="./manifest.json"><meta name="description" content="버스와 철도 경로를 함께 설계하는 전국 대중교통 여행 플래너">
 <title>B-ROUTE | 대중교통 여행 플래너</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <style>
@@ -18,7 +18,7 @@
 <div class="app">
 <header class="topbar">
  <div class="brand"><div class="brand-mark">B</div><div><div class="brand-name">B-ROUTE</div><div class="brand-sub">2.0 BETA TEST · PRIVATE CANDIDATE</div></div></div>
- <div class="top-actions"><span class="top-pill" id="serviceStatus">지도·장소 검색 연결 중</span><div class="google-auth-wrap" id="googleAuthWrap" hidden><div id="googleSignInButton"></div><button class="top-btn provider-login hidden" id="naverLoginBtn">네이버</button><button class="top-btn provider-login hidden" id="microsoftLoginBtn">Microsoft</button><span id="googleUserLabel" class="google-user-label"></span><button class="owner-panel-btn hidden" id="ownerPanelBtn" onclick="location.href='/admin.html'">총괄자</button><button class="google-logout hidden" id="googleLogoutBtn">로그아웃</button></div><button class="top-btn hidden" id="installBtn">앱 설치</button><button class="top-btn feedback-top" id="feedbackTopBtn" title="문의 및 피드백 보내기">문의</button><button class="top-btn" id="shareTop">↗ 공유</button></div>
+ <div class="top-actions"><span class="top-pill" id="serviceStatus">지도·장소 검색 연결 중</span><div class="google-auth-wrap" id="googleAuthWrap" hidden><div id="googleSignInButton"></div><button class="top-btn provider-login hidden" id="naverLoginBtn">네이버</button><button class="top-btn provider-login hidden" id="microsoftLoginBtn">Microsoft</button><span id="googleUserLabel" class="google-user-label"></span><button class="owner-panel-btn hidden" id="ownerPanelBtn" onclick="location.href='./admin.html'">총괄자</button><button class="google-logout hidden" id="googleLogoutBtn">로그아웃</button></div><button class="top-btn hidden" id="installBtn">앱 설치</button><button class="top-btn feedback-top" id="feedbackTopBtn" title="문의 및 피드백 보내기">문의</button><button class="top-btn" id="shareTop">↗ 공유</button></div>
 </header>
 <main class="layout">
 <aside class="sidebar">
@@ -349,8 +349,8 @@ async function initGoogleAuth(){
   const [cfg,me]=await Promise.all([api('/auth/config'),api('/auth/me')]);authProviderConfig=cfg;
   const host=$('googleSignInButton'),naver=$('naverLoginBtn'),microsoft=$('microsoftLoginBtn');
   naver.classList.toggle('hidden',!cfg.naver_signin_enabled);microsoft.classList.toggle('hidden',!cfg.microsoft_signin_enabled);
-  naver.onclick=()=>{const next=encodeURIComponent(location.pathname+location.search+location.hash);location.href=`/api/auth/naver/start?return_to=${next}`;};
-  microsoft.onclick=()=>{const next=encodeURIComponent(location.pathname+location.search+location.hash);location.href=`/api/auth/microsoft/start?return_to=${next}`;};
+  naver.onclick=()=>{const next=encodeURIComponent(location.pathname+location.search+location.hash);location.href=`${API}/auth/naver/start?return_to=${next}`;};
+  microsoft.onclick=()=>{const next=encodeURIComponent(location.pathname+location.search+location.hash);location.href=`${API}/auth/microsoft/start?return_to=${next}`;};
   if(cfg.google_signin_enabled&&cfg.google_client_id){
    await loadGoogleIdentityScript();
    window.google.accounts.id.initialize({client_id:cfg.google_client_id,callback:async credentialResponse=>{
@@ -402,7 +402,7 @@ async function init(){
 }
 let installPrompt=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('installBtn').classList.remove('hidden');});
-if('serviceWorker' in navigator && location.protocol!=='file:'){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(e=>console.warn('PWA worker:',e)));}
+if('serviceWorker' in navigator && location.protocol!=='file:'){window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('PWA worker:',e)));}
 
 function bindEvents(){
  $('placeSearch').addEventListener('input',()=>{clearTimeout(state.searchTimer);const q=$('placeSearch').value.trim();if(q.length<2){$('suggestions').classList.remove('show');return;}state.searchTimer=setTimeout(doSearch,500);});$('placeSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();doSearch();}});$('searchPlaceBtn').onclick=doSearch;document.addEventListener('click',e=>{if(!e.target.closest('.search-wrap'))$('suggestions').classList.remove('show');});

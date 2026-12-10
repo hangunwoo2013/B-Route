@@ -117,7 +117,7 @@ def check_release_metadata() -> None:
         "index.html": "B-ROUTE 2.0.0-beta.2",
         "admin.html": "B-ROUTE 2.0.0-beta.2",
         "manifest.json": expected,
-        "sw.js": "broute-shell-2-0-beta-2",
+        "sw.js": "broute-shell-2-0-beta-2-pages-render-fix-1",
     }
     for relative, token in checks.items():
         data = (ROOT / relative).read_text(encoding="utf-8")

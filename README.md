@@ -2,6 +2,10 @@
 
 지도 타일 정책 문제와 프런트엔드/API 연결을 개선한 비공개 베타 후보입니다.
 
+## GitHub Pages + 별도 API 서버
+
+기존 `https://hangunwoo2013.github.io/B-Route/` 주소를 유지하면서 FastAPI를 별도 서버에 연결하려면 `DEPLOY-GITHUB-PAGES-RENDER-NEON.md`를 먼저 읽으세요. `render.yaml`은 Render Blueprint 배포 설정입니다.
+
 ## 먼저 읽을 문서
 
 1. `README-2.0.0-beta.2-Map-API-Fix.md` — GitHub Pages와 Cloud Run 구성, API 주소, 지도 문제 해결 방법

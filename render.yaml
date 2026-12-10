@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: broute-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_VERSION
+        value: 2.0.0-beta.2
+      - key: APP_ORIGIN
+        value: https://hangunwoo2013.github.io
+      - key: APP_ALLOWED_ORIGINS
+        value: https://hangunwoo2013.github.io
+      - key: SESSION_COOKIE_SAMESITE
+        value: none
+      - key: APP_TIMEZONE
+        value: Asia/Seoul
+      - key: BETA_RELEASE_APPROVED
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATA_GO_KR_SERVICE_KEY
+        sync: false
