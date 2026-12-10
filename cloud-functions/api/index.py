@@ -141,9 +141,15 @@ class CompatRow(dict):
 
 
 def _pg_row_factory(cursor):
-    names = [column.name for column in cursor.description]
-    return lambda values: CompatRow(zip(names, values))
+    # DDL statements such as CREATE TABLE have no result columns.
+    # Handle cursor.description=None safely.
+    description = cursor.description
 
+    if description is None:
+        return lambda values: tuple(values)
+
+    names = [column.name for column in description]
+    return lambda values: CompatRow(zip(names, values))
 
 class PostgresConnectionAdapter:
     """Small adapter for qmark SQL shared by local SQLite and PostgreSQL."""
