@@ -4,5 +4,5 @@
  * Keep it empty only for a same-origin frontend + FastAPI deployment.
  */
 window.BROUTE_CONFIG = Object.freeze({
-  apiBaseUrl: ""
+  apiBaseUrl: "https://b-route.onrender.com"
 });
