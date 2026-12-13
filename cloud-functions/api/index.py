@@ -2204,27 +2204,82 @@ async def transit_rail_trains(request: Request, dep_station_id: str = Query(min_
         datetime.strptime(departure_date, "%Y%m%d")
     except ValueError:
         raise HTTPException(400, "출발일은 YYYYMMDD 형식의 실제 날짜여야 합니다.")
-    params = {"depPlaceId": dep_station_id, "arrPlaceId": arr_station_id,
-              "depPlandTime": departure_date, "pageNo": page, "numOfRows": page_size}
+
+    # TAGO TrainInfo returned the same complete timetable for pageNo=1 and
+    # pageNo=2 in production checks. Fetch a large upstream batch, collect
+    # additional pages only when they contain new rows, then paginate locally.
+    base_params = {"depPlaceId": dep_station_id, "arrPlaceId": arr_station_id,
+                   "depPlandTime": departure_date}
     if train_grade_code:
-        params["trainGradeCode"] = train_grade_code
-    key = _provider_cache_key("tago_rail_trains", params)
+        base_params["trainGradeCode"] = train_grade_code
+    key = _provider_cache_key("tago_rail_trains", base_params)
     cached = _provider_cache_get(key)
-    if cached:
-        return {**cached, "cache_hit": True}
-    payload = await data_go_request(TAGO_TRAIN_SERVICE_NAME, TAGO_TRAIN_OP_TIMETABLE, params)
-    _header, body = _data_go_response_parts(payload)
-    rows = parse_data_go_items(payload)
-    trains = [x for x in (normalize_tago_train(r) for r in rows) if x]
-    result = {"provider": "국토교통부 TAGO 열차정보", "departure_date": departure_date,
-              "departure_station_id": dep_station_id, "arrival_station_id": arr_station_id,
-              "page": page, "page_size": page_size,
-              "total_count": _safe_int(body.get("totalCount")) or len(rows),
-              "trains": trains, "count": len(trains),
-              "retrieved_at": datetime.now(TZ).isoformat(), "cache_hit": False,
-              "notice": "출발역·도착역 간 열차 조회 결과입니다. 여러 열차를 갈아타는 전체 철도 경로 계산은 GTFS 정적 데이터에서 수행합니다."}
-    _provider_cache_put(key, result, 120)
-    return result
+
+    if cached is None:
+        raw_rows: list[dict[str, Any]] = []
+        seen_rows: set[str] = set()
+        provider_total_count: int | None = None
+        upstream_pages_fetched = 0
+
+        # A cap avoids unbounded provider calls if its paging metadata is faulty.
+        for upstream_page in range(1, 21):
+            upstream_params = {**base_params, "pageNo": upstream_page, "numOfRows": 500}
+            payload = await data_go_request(
+                TAGO_TRAIN_SERVICE_NAME, TAGO_TRAIN_OP_TIMETABLE, upstream_params
+            )
+            _header, body = _data_go_response_parts(payload)
+            rows = parse_data_go_items(payload)
+            upstream_pages_fetched += 1
+
+            reported_total = _safe_int(body.get("totalCount"))
+            if reported_total is not None and reported_total >= 0:
+                provider_total_count = reported_total
+
+            new_rows = 0
+            for row in rows:
+                identity = json.dumps(row, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+                if identity in seen_rows:
+                    continue
+                seen_rows.add(identity)
+                raw_rows.append(row)
+                new_rows += 1
+
+            if not rows or new_rows == 0:
+                break
+            if provider_total_count is not None and len(raw_rows) >= provider_total_count:
+                break
+
+        all_trains = [x for x in (normalize_tago_train(r) for r in raw_rows) if x]
+        provider_total_count = provider_total_count if provider_total_count is not None else len(raw_rows)
+        cached = {
+            "provider": "국토교통부 TAGO 열차정보",
+            "departure_date": departure_date,
+            "departure_station_id": dep_station_id,
+            "arrival_station_id": arr_station_id,
+            "total_count": len(all_trains),
+            "provider_total_count": provider_total_count,
+            "available_count": len(all_trains),
+            "source_data_complete": len(raw_rows) >= provider_total_count,
+            "upstream_pages_fetched": upstream_pages_fetched,
+            "trains": all_trains,
+            "retrieved_at": datetime.now(TZ).isoformat(),
+            "notice": "출발역·도착역 간 열차 시간표입니다. TAGO 원본 데이터를 서버에서 수집한 뒤 페이지별로 나눠 제공합니다. 여러 열차를 갈아타는 전체 철도 경로 계산은 GTFS 정적 데이터에서 수행합니다."
+        }
+        _provider_cache_put(key, cached, 120)
+
+    all_trains = cached["trains"]
+    start = (page - 1) * page_size
+    page_trains = all_trains[start:start + page_size]
+    return {
+        **cached,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": math.ceil(len(all_trains) / page_size) if all_trains else 0,
+        "trains": page_trains,
+        "count": len(page_trains),
+        "has_next_page": start + len(page_trains) < len(all_trains),
+        "cache_hit": _provider_cache_get(key) is not None and cached is _provider_cache_get(key)
+    }
 
 
 def gtfs_time(value: str) -> int:
