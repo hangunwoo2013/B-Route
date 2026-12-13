@@ -2214,6 +2214,7 @@ async def transit_rail_trains(request: Request, dep_station_id: str = Query(min_
         base_params["trainGradeCode"] = train_grade_code
     key = _provider_cache_key("tago_rail_trains", base_params)
     cached = _provider_cache_get(key)
+    cache_hit = cached is not None
 
     if cached is None:
         raw_rows: list[dict[str, Any]] = []
@@ -2278,7 +2279,7 @@ async def transit_rail_trains(request: Request, dep_station_id: str = Query(min_
         "trains": page_trains,
         "count": len(page_trains),
         "has_next_page": start + len(page_trains) < len(all_trains),
-        "cache_hit": _provider_cache_get(key) is not None and cached is _provider_cache_get(key)
+        "cache_hit": cache_hit
     }
 
 
