@@ -166,7 +166,7 @@ def extract(source: Path, destination: Path, bounds=DEFAULT_BOUNDS) -> dict[str,
                 stop_cols = headers(zin, files["stop_times.txt"])
                 with zout.open("stop_times.txt", "w", force_zip64=True) as raw:
                     with io.TextIOWrapper(raw, encoding="utf-8", newline="") as text:
-                        writer = csv.DictWriter(text, fieldnames=stop_cols, extrasaction="ignore", lineterminator="\\n")
+                        writer = csv.DictWriter(text, fieldnames=stop_cols, extrasaction="ignore", lineterminator="\n")
                         writer.writeheader()
                         for r in rows(zin, files["stop_times.txt"]):
                             if (r.get("trip_id") or "").strip() in selected_trips:
