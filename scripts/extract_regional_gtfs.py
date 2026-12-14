@@ -206,13 +206,10 @@ def extract(source: Path, destination: Path, bounds=DEFAULT_BOUNDS) -> dict[str,
             if temp_zip.exists():
                 temp_zip.unlink()
 
-            if counts["stops.txt"] != len(stop_ids) or counts["routes.txt"] != len(selected_routes) or counts["trips.txt"] != len(selected_trips):
-                raise ValueError("추출 결과의 ID 개수와 참조 대상 개수가 일치하지 않습니다.")
-            counts["compressed_bytes"] = destination.stat().st_size
-            return counts
-        finally:
-            if spool.exists():
-                spool.unlink()
+        if counts["stops.txt"] != len(stop_ids) or counts["routes.txt"] != len(selected_routes) or counts["trips.txt"] != len(selected_trips):
+            raise ValueError("추출 결과의 ID 개수와 참조 대상 개수가 일치하지 않습니다.")
+        counts["compressed_bytes"] = destination.stat().st_size
+        return counts
 
 
 def main() -> int:
