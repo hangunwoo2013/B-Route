@@ -131,83 +131,80 @@ def extract(source: Path, destination: Path, bounds=DEFAULT_BOUNDS) -> dict[str,
         if not selected_trips or not services:
             raise ValueError("선택된 노선의 운행편 또는 service_id가 없습니다.")
 
-        # C. Spool selected stop_times to disk once, collecting every stop in
-        # each selected trip. This avoids holding millions of CSV rows in RAM.
+        # C. Stream selected stop_times straight into the output ZIP.
+        # This avoids a second, potentially multi-gigabyte temporary CSV file.
         destination.parent.mkdir(parents=True, exist_ok=True)
-        fd, spool_name = tempfile.mkstemp(prefix="broute-stop-times-", suffix=".csv", dir=str(destination.parent))
+        fd, temp_zip_name = tempfile.mkstemp(prefix="broute-regional-", suffix=".zip", dir=str(destination.parent))
         os.close(fd)
-        spool = Path(spool_name)
-        stop_ids, stop_time_count = set(), 0
+        temp_zip = Path(temp_zip_name)
+        counts = {
+            "target_stops_in_rectangle": len(target_stops),
+            "selected_routes": len(selected_routes),
+            "selected_trips": len(selected_trips),
+        }
         try:
-            stop_cols = headers(zin, files["stop_times.txt"])
-            with spool.open("w", encoding="utf-8", newline="") as out:
-                writer = csv.DictWriter(out, fieldnames=stop_cols, extrasaction="ignore", lineterminator="\n")
-                writer.writeheader()
-                for r in rows(zin, files["stop_times.txt"]):
-                    if (r.get("trip_id") or "").strip() in selected_trips:
-                        sid = (r.get("stop_id") or "").strip()
-                        if sid:
-                            stop_ids.add(sid)
-                        writer.writerow({key: r.get(key, "") for key in stop_cols})
-                        stop_time_count += 1
-            if not stop_ids or not stop_time_count:
-                raise ValueError("선택된 운행편에 정차 기록이 없습니다.")
+            with zipfile.ZipFile(temp_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zout:
+                counts["agency.txt"] = write_csv(zout, "agency.txt", headers(zin, files["agency.txt"]), agency)
+                counts["routes.txt"] = write_csv(
+                    zout, "routes.txt", headers(zin, files["routes.txt"]),
+                    (r for r in rows(zin, files["routes.txt"]) if (r.get("route_id") or "").strip() in selected_routes))
+                counts["trips.txt"] = write_csv(
+                    zout, "trips.txt", headers(zin, files["trips.txt"]),
+                    (r for r in rows(zin, files["trips.txt"]) if (r.get("trip_id") or "").strip() in selected_trips))
 
-            fd, temp_zip_name = tempfile.mkstemp(prefix="broute-regional-", suffix=".zip", dir=str(destination.parent))
-            os.close(fd)
-            temp_zip = Path(temp_zip_name)
-            counts = {
-                "target_stops_in_rectangle": len(target_stops),
-                "selected_routes": len(selected_routes),
-                "selected_trips": len(selected_trips),
-                "selected_stops_in_full_trips": len(stop_ids),
-                "selected_stop_times": stop_time_count,
-            }
-            try:
-                with zipfile.ZipFile(temp_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zout:
-                    counts["agency.txt"] = write_csv(zout, "agency.txt", headers(zin, files["agency.txt"]), agency)
-                    counts["stops.txt"] = write_csv(
-                        zout, "stops.txt", headers(zin, files["stops.txt"]),
-                        (r for r in rows(zin, files["stops.txt"]) if (r.get("stop_id") or "").strip() in stop_ids))
-                    counts["routes.txt"] = write_csv(
-                        zout, "routes.txt", headers(zin, files["routes.txt"]),
-                        (r for r in rows(zin, files["routes.txt"]) if (r.get("route_id") or "").strip() in selected_routes))
-                    counts["trips.txt"] = write_csv(
-                        zout, "trips.txt", headers(zin, files["trips.txt"]),
-                        (r for r in rows(zin, files["trips.txt"]) if (r.get("trip_id") or "").strip() in selected_trips))
+                calendar_files = [n for n in ("calendar.txt", "calendar_dates.txt") if n in files]
+                calendar_count = 0
+                for name in calendar_files:
+                    calendar_count += write_csv(
+                        zout, name, headers(zin, files[name]),
+                        (r for r in rows(zin, files[name]) if (r.get("service_id") or "").strip() in services))
+                if not calendar_count:
+                    raise ValueError("선택된 service_id의 calendar 자료가 없습니다.")
+                counts["calendar_rows"] = calendar_count
 
-                    calendar_files = [n for n in ("calendar.txt", "calendar_dates.txt") if n in files]
-                    calendar_count = 0
-                    for name in calendar_files:
-                        calendar_count += write_csv(
-                            zout, name, headers(zin, files[name]),
-                            (r for r in rows(zin, files[name]) if (r.get("service_id") or "").strip() in services))
-                    if not calendar_count:
-                        raise ValueError("선택된 service_id의 calendar 자료가 없습니다.")
-                    counts["calendar_rows"] = calendar_count
+                stop_ids, stop_time_count = set(), 0
+                stop_cols = headers(zin, files["stop_times.txt"])
+                with zout.open("stop_times.txt", "w", force_zip64=True) as raw:
+                    with io.TextIOWrapper(raw, encoding="utf-8", newline="") as text:
+                        writer = csv.DictWriter(text, fieldnames=stop_cols, extrasaction="ignore", lineterminator="\\n")
+                        writer.writeheader()
+                        for r in rows(zin, files["stop_times.txt"]):
+                            if (r.get("trip_id") or "").strip() in selected_trips:
+                                sid = (r.get("stop_id") or "").strip()
+                                if sid:
+                                    stop_ids.add(sid)
+                                writer.writerow({key: r.get(key, "") for key in stop_cols})
+                                stop_time_count += 1
+                if not stop_ids or not stop_time_count:
+                    raise ValueError("선택된 운행편에 정차 기록이 없습니다.")
+                counts["selected_stops_in_full_trips"] = len(stop_ids)
+                counts["selected_stop_times"] = stop_time_count
+                counts["stop_times.txt"] = stop_time_count
 
-                    zout.write(spool, arcname="stop_times.txt")
+                counts["stops.txt"] = write_csv(
+                    zout, "stops.txt", headers(zin, files["stops.txt"]),
+                    (r for r in rows(zin, files["stops.txt"]) if (r.get("stop_id") or "").strip() in stop_ids))
 
-                    if "transfers.txt" in files:
-                        def transfer_rows():
-                            for r in rows(zin, files["transfers.txt"]):
-                                fs, ts = (r.get("from_stop_id") or "").strip(), (r.get("to_stop_id") or "").strip()
-                                ft, tt = (r.get("from_trip_id") or "").strip(), (r.get("to_trip_id") or "").strip()
-                                fr, tr = (r.get("from_route_id") or "").strip(), (r.get("to_route_id") or "").strip()
-                                if fs not in stop_ids or ts not in stop_ids:
-                                    continue
-                                if ft and ft not in selected_trips or tt and tt not in selected_trips:
-                                    continue
-                                if fr and fr not in selected_routes or tr and tr not in selected_routes:
-                                    continue
-                                yield r
-                        counts["transfers.txt"] = write_csv(
-                            zout, "transfers.txt", headers(zin, files["transfers.txt"]), transfer_rows())
+                if "transfers.txt" in files:
+                    def transfer_rows():
+                        for r in rows(zin, files["transfers.txt"]):
+                            fs, ts = (r.get("from_stop_id") or "").strip(), (r.get("to_stop_id") or "").strip()
+                            ft, tt = (r.get("from_trip_id") or "").strip(), (r.get("to_trip_id") or "").strip()
+                            fr, tr = (r.get("from_route_id") or "").strip(), (r.get("to_route_id") or "").strip()
+                            if fs not in stop_ids or ts not in stop_ids:
+                                continue
+                            if (ft and ft not in selected_trips) or (tt and tt not in selected_trips):
+                                continue
+                            if (fr and fr not in selected_routes) or (tr and tr not in selected_routes):
+                                continue
+                            yield r
+                    counts["transfers.txt"] = write_csv(
+                        zout, "transfers.txt", headers(zin, files["transfers.txt"]), transfer_rows())
 
-                os.replace(temp_zip, destination)
-            finally:
-                if temp_zip.exists():
-                    temp_zip.unlink()
+            os.replace(temp_zip, destination)
+        finally:
+            if temp_zip.exists():
+                temp_zip.unlink()
 
             if counts["stops.txt"] != len(stop_ids) or counts["routes.txt"] != len(selected_routes) or counts["trips.txt"] != len(selected_trips):
                 raise ValueError("추출 결과의 ID 개수와 참조 대상 개수가 일치하지 않습니다.")
