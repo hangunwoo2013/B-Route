@@ -15,7 +15,7 @@ import sys
 import types
 import uuid
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -121,7 +121,40 @@ def install_minimal_web_dependency_stubs() -> bool:
     return True
 
 
+def install_local_timezone_fallback() -> bool:
+    """Use fixed KST only for local Android imports when IANA tzfiles are absent.
+
+    Android stores timezone rules in its own packed database, which Python's
+    zoneinfo does not read as a directory of TZif files. B-ROUTE currently
+    supports Korea Standard Time (UTC+09:00) for this local test feed.
+    """
+    import zoneinfo
+
+    force = os.getenv("BROUTE_FORCE_KST_TIMEZONE_FALLBACK", "").strip() == "1"
+    if not force:
+        try:
+            zoneinfo.ZoneInfo("Asia/Seoul")
+            return False
+        except zoneinfo.ZoneInfoNotFoundError:
+            pass
+
+    original_zone_info = zoneinfo.ZoneInfo
+
+    def compatible_zone_info(key: str, *args, **kwargs):
+        if key == "Asia/Seoul" and not args and not kwargs:
+            return timezone(timedelta(hours=9), name="Asia/Seoul")
+        return original_zone_info(key, *args, **kwargs)
+
+    # This patch exists only in this local-import process. It does not modify
+    # the deployed API or alter any non-Korean timezone.
+    zoneinfo.ZoneInfo = compatible_zone_info
+    return True
+
+
 def load_worker(project_root: Path, database_path: Path):
+    used_timezone_fallback = install_local_timezone_fallback()
+    if used_timezone_fallback:
+        print("Android/Termux에 IANA 시간대 파일이 없어 로컬 시험에 KST(UTC+09:00) 사용", flush=True)
     os.environ.update({
         "APP_ENV": "development",
         "DATABASE_URL": "",
