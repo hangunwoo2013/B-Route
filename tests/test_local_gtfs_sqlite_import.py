@@ -53,6 +53,7 @@ def test_local_worker_imports_into_isolated_sqlite():
         env = os.environ.copy()
         env.pop("DATABASE_URL", None)
         env["BROUTE_FORCE_MINIMAL_WEB_DEPS"] = "1"
+        env["BROUTE_FORCE_KST_TIMEZONE_FALLBACK"] = "1"
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "local_gtfs_sqlite_import.py"),
              "--zip", str(archive), "--db", str(database)],
