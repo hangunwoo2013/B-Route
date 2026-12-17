@@ -294,6 +294,14 @@ def validate(path: Path):
                     for route_id, label in ((fr,"from_route_id"),(tr,"to_route_id")):
                         if route_id and not db.execute("SELECT 1 FROM routes WHERE id=?", (route_id,)).fetchone():
                             fail(f"transfers.txt {label}가 routes.txt에 없습니다.")
+                    if ft and fr:
+                        trip_route = db.execute("SELECT route_id FROM trips WHERE id=?", (ft,)).fetchone()
+                        if trip_route and trip_route[0] != fr:
+                            fail("transfers.txt from_trip_id와 from_route_id가 일치하지 않습니다.")
+                    if tt and tr:
+                        trip_route = db.execute("SELECT route_id FROM trips WHERE id=?", (tt,)).fetchone()
+                        if trip_route and trip_route[0] != tr:
+                            fail("transfers.txt to_trip_id와 to_route_id가 일치하지 않습니다.")
                     key = (fs,ts,ft,tt,fr,tr)
                     try:
                         db.execute("INSERT INTO transfer_keys VALUES(?,?,?,?,?,?)", key)
