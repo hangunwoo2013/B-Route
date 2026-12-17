@@ -34,6 +34,7 @@ def test_local_route_smoke_test_finds_ktdb_bus():
             }],
             "stops.txt": [
                 {"stop_id": "A", "stop_name": "시험 출발", "stop_lat": "35.0000", "stop_lon": "129.0000"},
+                {"stop_id": "M", "stop_name": "시험 중간", "stop_lat": "35.0050", "stop_lon": "129.0000"},
                 {"stop_id": "D", "stop_name": "시험 도착", "stop_lat": "35.0100", "stop_lon": "129.0000"},
             ],
             "routes.txt": [{
@@ -49,8 +50,10 @@ def test_local_route_smoke_test_finds_ktdb_bus():
             "stop_times.txt": [
                 {"trip_id": "T1", "arrival_time": "09:00:00", "departure_time": "09:00:00",
                  "stop_id": "A", "stop_sequence": "1"},
+                {"trip_id": "T1", "arrival_time": "09:10:00", "departure_time": "09:10:00",
+                 "stop_id": "M", "stop_sequence": "2"},
                 {"trip_id": "T1", "arrival_time": "09:30:00", "departure_time": "09:30:00",
-                 "stop_id": "D", "stop_sequence": "2"},
+                 "stop_id": "D", "stop_sequence": "3"},
             ],
         }
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -96,3 +99,4 @@ def test_local_route_smoke_test_finds_ktdb_bus():
         assert result.returncode == 0, result.stdout + "\n" + result.stderr
         assert "경로 검색 성공" in result.stdout
         assert "BUS 040" in result.stdout
+        assert "09:00~09:30, 30분" in result.stdout, result.stdout
