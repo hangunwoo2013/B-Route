@@ -2987,16 +2987,27 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 
-def classify_route_type(raw_route_type: Any) -> str:
-    """Map standard and common GTFS extended route types to app transport modes."""
+def classify_route_type(raw_route_type: Any, agency_name: str = "") -> str:
+    """Map GTFS route types, including the KTDB national-feed convention."""
     try:
         route_type = int(raw_route_type if raw_route_type not in (None, "") else 3)
     except (TypeError, ValueError):
         route_type = 3
-    # Standard bus plus extended coach, bus and trolleybus families.
+
+    # KTDB's national pilot feed uses its own 0-7 mapping rather than the
+    # standard GTFS meanings. Ferry (2) and air (7) remain unsupported by the
+    # current bus/rail routing modes and are therefore intentionally excluded.
+    if str(agency_name or "").strip().casefold() == "ktdb":
+        if route_type in (0, 3, 5):
+            return "bus"
+        if route_type in (1, 4, 6):
+            return "rail"
+        return "other"
+
+    # Standard GTFS bus plus common extended coach, bus and trolleybus families.
     if route_type == 3 or 200 <= route_type < 300 or 700 <= route_type < 900:
         return "bus"
-    # Standard rail/tram/subway and extended rail, urban rail and tram families.
+    # Standard GTFS rail/tram/subway and common extended rail families.
     if route_type in (0, 1, 2, 5, 6, 7) or 100 <= route_type < 200 or 400 <= route_type < 500 or 900 <= route_type < 1000:
         return "rail"
     return "other"
@@ -3112,21 +3123,34 @@ def build_connections(service_date: date, after_ts: float, before_ts: float) -> 
                     )
                     SELECT a.trip_id,a.stop_id AS from_stop,a.to_stop,a.departure_secs,a.to_arrival_secs AS arrival_secs,
                            t.route_id,t.service_id,COALESCE(r.short_name,r.long_name,r.route_id) AS route_name,
-                           COALESCE(r.color,'') AS route_color,COALESCE(r.route_type,3) AS route_type,t.headsign,t.shape_id
+                           COALESCE(r.color,'') AS route_color,COALESCE(r.route_type,3) AS route_type,t.headsign,t.shape_id,
+                           COALESCE(f.agency,'') AS feed_agency
                     FROM ordered a
                     JOIN trips t ON t.feed_id=a.feed_id AND t.trip_id=a.trip_id
                     LEFT JOIN routes r ON r.feed_id=t.feed_id AND r.route_id=t.route_id
+                    LEFT JOIN feeds f ON f.feed_id=t.feed_id
                     WHERE a.to_stop IS NOT NULL
+                      AND a.to_arrival_secs >= ?
+                      AND a.departure_secs <= ?
                     """
-                    for row in con.execute(sql, [feed_id, *chunk]):
-                        dep = datetime.combine(service_day, datetime.min.time(), TZ).timestamp() + row["departure_secs"]
-                        arr = datetime.combine(service_day, datetime.min.time(), TZ).timestamp() + row["arrival_secs"]
+                    # Match the original absolute-time bounds in SQLite after LEAD():
+                    # retain edges arriving within the one-hour look-back (needed for
+                    # trip-boundary context) and discard edges departing after horizon.
+                    # Filtering before LEAD() would break adjacent stop pairs.
+                    service_midnight = datetime.combine(service_day, datetime.min.time(), TZ).timestamp()
+                    min_arrival_secs = int(math.floor(after_ts - service_midnight - 3600))
+                    max_departure_secs = int(math.ceil(before_ts - service_midnight))
+                    if max_departure_secs < 0 or min_arrival_secs > max_departure_secs:
+                        continue
+                    for row in con.execute(sql, [feed_id, *chunk, min_arrival_secs, max_departure_secs]):
+                        dep = service_midnight + row["departure_secs"]
+                        arr = service_midnight + row["arrival_secs"]
                         if arr < after_ts - 3600 or dep > before_ts:
                             continue
                         key = (feed_id, row["from_stop"])
                         by_from[key].append({"feed_id": feed_id, "trip_id": row["trip_id"], "from_stop": row["from_stop"], "to_stop": row["to_stop"],
                             "dep": dep, "arr": arr, "route_id": row["route_id"], "route_name": row["route_name"], "route_color": row["route_color"],
-                            "route_type": row["route_type"], "headsign": row["headsign"], "shape_id": row["shape_id"], "reference_schedule": used_reference})
+                            "route_type": row["route_type"], "headsign": row["headsign"], "shape_id": row["shape_id"], "feed_agency": row["feed_agency"], "reference_schedule": used_reference})
     for key in by_from:
         by_from[key].sort(key=lambda x: x["dep"])
     return by_from, stop_meta, transfer_rules, linked_transfer_rules
@@ -3385,7 +3409,7 @@ def transit_leg(start: Waypoint, end: Waypoint, depart_dt: datetime, max_walk_m:
         chosen=[]; route_counts=defaultdict(int)
         for edge in edges:
             if edge["dep"] < now - 15: continue
-            edge_mode = classify_route_type(edge.get("route_type", 3))
+            edge_mode = classify_route_type(edge.get("route_type", 3), edge.get("feed_agency", ""))
             if mode == "bus" and edge_mode != "bus":
                 continue
             if mode == "rail" and edge_mode != "rail":
@@ -3514,12 +3538,12 @@ def transit_leg(start: Waypoint, end: Waypoint, depart_dt: datetime, max_walk_m:
         to_meta=stop_meta.get(f"{e['feed_id']}|{e['to_stop']}",{})
         if ride_group and ride_group["trip_id"]==e["trip_id"]:
             ride_group["to"]=to_meta.get("name",e["to_stop"]);ride_group["to_point"]=[to_meta.get("lat"),to_meta.get("lon")]
-            ride_group["arrival_epoch"]=e["arr"];ride_group["minutes"]=max(1,int(round((ride_group["arrival_epoch"]-ride_group["departure_epoch"])/60)))
+            ride_group["arrival_epoch"]=e["arr"];ride_group["arrival_time"]=datetime.fromtimestamp(e["arr"],TZ).strftime("%H:%M");ride_group["minutes"]=max(1,int(round((ride_group["arrival_epoch"]-ride_group["departure_epoch"])/60)))
             ride_group["points"].append([to_meta.get("lat"),to_meta.get("lon")])
         else:
             if ride_group: steps.append(ride_group)
             route_type = int(e.get("route_type", 3) or 3)
-            ride_mode = classify_route_type(route_type)
+            ride_mode = classify_route_type(route_type, e.get("feed_agency", ""))
             trule = action.get("transfer_rule")
             transfer_type = int(trule.get("transfer_type", 0)) if trule else None
             ride_group={"mode":ride_mode,"route_type":route_type,"trip_id":e["trip_id"],"feed_id":e["feed_id"],"shape_id":e.get("shape_id"),"route_id":e["route_id"],"route":e["route_name"],"headsign":e["headsign"],
