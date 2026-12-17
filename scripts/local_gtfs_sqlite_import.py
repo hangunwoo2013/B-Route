@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Import a validated GTFS ZIP into an isolated local B-ROUTE SQLite database.
+
+This uses the real streaming Worker validator and batch importer but never
+connects to COS or PostgreSQL. It is for local testing only.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import shutil
+import sqlite3
+import sys
+import uuid
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+
+def load_worker(project_root: Path, database_path: Path):
+    os.environ.update({
+        "APP_ENV": "development",
+        "DATABASE_URL": "",
+        "DATABASE_PATH": str(database_path.resolve()),
+        "DATA_DIR": str(database_path.parent.resolve()),
+        "APP_TIMEZONE": "Asia/Seoul",
+        "GTFS_WORKER_BATCH_ROWS": "20000",
+        "GTFS_WORKER_ID": "local-gtfs-test",
+    })
+    worker_path = project_root / "workers" / "gtfs_import_worker.py"
+    spec = importlib.util.spec_from_file_location("broute_local_gtfs_worker", worker_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Worker 파일을 열 수 없습니다: {worker_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="B-ROUTE local SQLite GTFS test importer")
+    parser.add_argument("--zip", required=True, type=Path, help="검증된 GTFS ZIP")
+    parser.add_argument("--db", required=True, type=Path, help="새로 만들 SQLite DB 경로")
+    args = parser.parse_args()
+
+    archive = args.zip.expanduser().resolve()
+    db_path = args.db.expanduser().resolve()
+    project_root = Path(__file__).resolve().parents[1]
+
+    if not archive.is_file():
+        print(f"GTFS ZIP 파일이 없습니다: {archive}", file=sys.stderr)
+        return 2
+    if db_path.exists():
+        print(f"기존 파일을 덮어쓰지 않도록 중단했습니다: {db_path}", file=sys.stderr)
+        print("새로운 DB 파일명을 지정해 주세요.", file=sys.stderr)
+        return 2
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    free = shutil.disk_usage(db_path.parent).free
+    if free < 1024**3:
+        print(f"남은 저장 공간이 1GB 미만입니다: {free:,} bytes", file=sys.stderr)
+        print("공간을 확보한 뒤 다시 실행해 주세요.", file=sys.stderr)
+        return 2
+
+    worker = None
+    try:
+        worker = load_worker(project_root, db_path)
+        api = worker.api
+        api.init_db()
+
+        validation = worker.validate_archive_streaming(archive)
+        checksum = worker.sha256_file(archive)
+        source_id = "local-ktdb-" + uuid.uuid4().hex[:12]
+        job_id = "local-job-" + uuid.uuid4().hex[:12]
+        feed_id = "local-feed-" + uuid.uuid4().hex[:12]
+        now = worker.now_iso()
+        file_size = archive.stat().st_size
+        file_name = archive.name
+
+        # Register a clearly marked local-only source. Reuse/licensing terms
+        # have not been confirmed, so this database must not be published.
+        with closing(api.db()) as con:
+            con.execute(
+                "INSERT INTO data_sources(source_id,name,provider,dataset_type,transport_modes_json,country,region,source_url,license_name,update_frequency,notes,active,created_by,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (source_id, "KTDB 부산권 로컬 시험 데이터", "KTDB", "gtfs_static",
+                 '["bus","rail"]', "KR", "부산권 시험 범위", "",
+                 "미확인 - 로컬 시험 전용", "manual",
+                 "2025년 3월 기준 데이터 / 2026-10-27 개정본. 이용허락 미확인. 공개·재배포 금지.",
+                 1, "local-test", now, now)
+            )
+            con.execute(
+                "INSERT INTO gtfs_staging_uploads(job_id,source_id,file_name,expected_size,object_key,cos_upload_id,source_version,effective_date,expected_sha256,actual_sha256,status,progress_percent,progress_phase,processed_rows,created_by,created_at,updated_at,completed_at,feed_id,release_id,error_message) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (job_id, source_id, file_name, file_size, "local-test/" + job_id, "",
+                 "KTDB-2025-03-revision-2026-10-27", "", checksum, checksum,
+                 "processing", 1, "local_validate", 0, "local-test", now, now,
+                 None, feed_id, "", "")
+            )
+            con.commit()
+
+        job = {
+            "job_id": job_id,
+            "source_id": source_id,
+            "file_name": file_name,
+            "expected_size": file_size,
+            "object_key": "local-test/" + job_id,
+            "source_version": "KTDB-2025-03-revision-2026-10-27",
+            "effective_date": "",
+            "expected_sha256": checksum,
+            "feed_id": feed_id,
+            "created_by": "local-test",
+        }
+
+        result = worker.import_archive_in_batches(archive, job, checksum, validation)
+
+        with closing(api.db()) as con:
+            actual = {
+                table: con.execute(f"SELECT COUNT(*) FROM {table} WHERE feed_id=?", (feed_id,)).fetchone()[0]
+                for table in ("stops", "routes", "trips", "stop_times", "gtfs_transfers", "calendars")
+            }
+            feed = con.execute("SELECT agency,is_active FROM feeds WHERE feed_id=?", (feed_id,)).fetchone()
+            job_row = con.execute("SELECT status,progress_phase FROM gtfs_staging_uploads WHERE job_id=?", (job_id,)).fetchone()
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.commit()
+
+        print("===== B-ROUTE 로컬 SQLite 가져오기 성공 =====")
+        print("DB 경로:", db_path)
+        print("가져오기 결과:", result)
+        print("실제 DB 행 수:")
+        for name, count in actual.items():
+            print(f"  {name}: {count}")
+        print("기관:", feed["agency"] if feed else "확인 실패")
+        print("로컬 Feed 활성화:", bool(feed["is_active"]) if feed else False)
+        print("작업 상태:", job_row["status"] if job_row else "확인 실패")
+        print(f"DB 파일 크기: {db_path.stat().st_size:,} bytes")
+        print(f"남은 저장 공간: {shutil.disk_usage(db_path.parent).free:,} bytes")
+        print("주의: 이 DB는 휴대폰 내부 시험용이며 Render 운영 DB에는 업로드되지 않았습니다.")
+        print("주의: KTDB 시간표 기준일 및 재사용 권한은 별도로 확인해야 합니다.")
+        return 0
+    except Exception as exc:
+        print(f"로컬 가져오기 실패: {type(exc).__name__}: {exc}", file=sys.stderr)
+        if db_path.exists():
+            print(f"부분 시험 DB가 남아 있을 수 있습니다: {db_path}", file=sys.stderr)
+            print("이 파일은 운영 DB가 아니며, 상태 확인 전에는 삭제하지 마세요.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
