@@ -12,10 +12,113 @@ import os
 import shutil
 import sqlite3
 import sys
+import types
 import uuid
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+
+
+def install_minimal_web_dependency_stubs() -> bool:
+    """Provide import-only stubs for web packages not needed by the GTFS Worker.
+
+    The real API/Worker data and database functions remain in use. Only FastAPI,
+    Pydantic, httpx and dotenv imports are stubbed; this mode is for isolated
+    local imports and must never be used to serve the web application.
+    """
+    force = os.getenv("BROUTE_FORCE_MINIMAL_WEB_DEPS", "").strip() == "1"
+    missing = []
+    for name in ("fastapi", "pydantic", "httpx", "dotenv"):
+        try:
+            if importlib.util.find_spec(name) is None:
+                missing.append(name)
+        except (ImportError, ValueError):
+            missing.append(name)
+    if not force and not missing:
+        return False
+
+    def parameter_default(*args, **kwargs):
+        if "default_factory" in kwargs:
+            return kwargs["default_factory"]()
+        if "default" in kwargs:
+            return kwargs["default"]
+        return args[0] if args else None
+
+    class HTTPException(Exception):
+        def __init__(self, status_code=500, detail=None, headers=None):
+            super().__init__(detail)
+            self.status_code = status_code
+            self.detail = detail
+            self.headers = headers
+
+    class FastAPI:
+        def __init__(self, *args, **kwargs):
+            self.title = kwargs.get("title", "")
+
+        def add_middleware(self, *args, **kwargs):
+            return None
+
+        def __getattr__(self, _name):
+            def decorator(*args, **kwargs):
+                def register(function):
+                    return function
+                if len(args) == 1 and callable(args[0]) and not kwargs:
+                    return args[0]
+                return register
+            return decorator
+
+    class BaseModel:
+        pass
+
+    class Request:
+        pass
+
+    class Response:
+        pass
+
+    class UploadFile:
+        pass
+
+    class RedirectResponse:
+        pass
+
+    fastapi = types.ModuleType("fastapi")
+    fastapi.__path__ = []
+    fastapi.FastAPI = FastAPI
+    fastapi.HTTPException = HTTPException
+    fastapi.File = parameter_default
+    fastapi.Form = parameter_default
+    fastapi.Header = parameter_default
+    fastapi.Query = parameter_default
+    fastapi.Request = Request
+    fastapi.Response = Response
+    fastapi.UploadFile = UploadFile
+
+    middleware = types.ModuleType("fastapi.middleware")
+    middleware.__path__ = []
+    cors = types.ModuleType("fastapi.middleware.cors")
+    cors.CORSMiddleware = type("CORSMiddleware", (), {})
+    responses = types.ModuleType("fastapi.responses")
+    responses.RedirectResponse = RedirectResponse
+
+    pydantic = types.ModuleType("pydantic")
+    pydantic.BaseModel = BaseModel
+    pydantic.Field = parameter_default
+
+    httpx = types.ModuleType("httpx")
+    dotenv = types.ModuleType("dotenv")
+    dotenv.load_dotenv = lambda *args, **kwargs: False
+
+    sys.modules.update({
+        "fastapi": fastapi,
+        "fastapi.middleware": middleware,
+        "fastapi.middleware.cors": cors,
+        "fastapi.responses": responses,
+        "pydantic": pydantic,
+        "httpx": httpx,
+        "dotenv": dotenv,
+    })
+    return True
 
 
 def load_worker(project_root: Path, database_path: Path):
@@ -28,6 +131,9 @@ def load_worker(project_root: Path, database_path: Path):
         "GTFS_WORKER_BATCH_ROWS": "20000",
         "GTFS_WORKER_ID": "local-gtfs-test",
     })
+    used_stubs = install_minimal_web_dependency_stubs()
+    if used_stubs:
+        print("웹 프레임워크 의존성 없음: 로컬 가져오기 전용 경량 호환 모드 사용", flush=True)
     worker_path = project_root / "workers" / "gtfs_import_worker.py"
     spec = importlib.util.spec_from_file_location("broute_local_gtfs_worker", worker_path)
     if spec is None or spec.loader is None:
