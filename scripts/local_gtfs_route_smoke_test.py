@@ -64,7 +64,7 @@ def main() -> int:
         api = worker.api
         with closing(api.db()) as con:
             active = con.execute(
-                "SELECT feed_id,agency FROM feeds WHERE is_active=1 ORDER BY created_at DESC"
+                "SELECT feed_id,agency FROM feeds WHERE is_active=1 ORDER BY imported_at DESC"
             ).fetchall()
             if not active:
                 raise RuntimeError("활성 GTFS Feed가 없습니다.")
