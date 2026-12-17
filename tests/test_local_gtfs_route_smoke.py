@@ -64,6 +64,13 @@ def test_local_route_smoke_test_finds_ktdb_bus():
             "DATA_DIR": str(base / "data"),
             "DATABASE_PATH": str(database),
         })
+        os.environ.update({
+            "APP_ENV": "development",
+            "APP_TIMEZONE": "Asia/Seoul",
+            "DATA_DIR": str(base / "data"),
+            "DATABASE_PATH": str(database),
+        })
+        os.environ.pop("DATABASE_URL", None)
         env.pop("DATABASE_URL", None)
         api_path = ROOT / "cloud-functions" / "api" / "index.py"
         spec = importlib.util.spec_from_file_location("broute_local_route_seed_api", api_path)
