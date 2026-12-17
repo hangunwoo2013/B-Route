@@ -3130,10 +3130,20 @@ def build_connections(service_date: date, after_ts: float, before_ts: float) -> 
                     LEFT JOIN routes r ON r.feed_id=t.feed_id AND r.route_id=t.route_id
                     LEFT JOIN feeds f ON f.feed_id=t.feed_id
                     WHERE a.to_stop IS NOT NULL
+                      AND a.departure_secs BETWEEN ? AND ?
                     """
-                    for row in con.execute(sql, [feed_id, *chunk]):
-                        dep = datetime.combine(service_day, datetime.min.time(), TZ).timestamp() + row["departure_secs"]
-                        arr = datetime.combine(service_day, datetime.min.time(), TZ).timestamp() + row["arrival_secs"]
+                    # Keep only boarding edges in the requested absolute time window.
+                    # The filter is applied after LEAD() so adjacent stop pairs remain
+                    # correct; applying it inside the CTE would skip intermediate stops.
+                    service_midnight = datetime.combine(service_day, datetime.min.time(), TZ).timestamp()
+                    min_departure_secs = int(math.floor(after_ts - service_midnight - 15))
+                    max_departure_secs = int(math.ceil(before_ts - service_midnight))
+                    if max_departure_secs < 0 or min_departure_secs > max_departure_secs:
+                        continue
+                    min_departure_secs = max(0, min_departure_secs)
+                    for row in con.execute(sql, [feed_id, *chunk, min_departure_secs, max_departure_secs]):
+                        dep = service_midnight + row["departure_secs"]
+                        arr = service_midnight + row["arrival_secs"]
                         if arr < after_ts - 3600 or dep > before_ts:
                             continue
                         key = (feed_id, row["from_stop"])
