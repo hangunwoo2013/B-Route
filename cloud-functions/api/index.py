@@ -3538,7 +3538,7 @@ def transit_leg(start: Waypoint, end: Waypoint, depart_dt: datetime, max_walk_m:
         to_meta=stop_meta.get(f"{e['feed_id']}|{e['to_stop']}",{})
         if ride_group and ride_group["trip_id"]==e["trip_id"]:
             ride_group["to"]=to_meta.get("name",e["to_stop"]);ride_group["to_point"]=[to_meta.get("lat"),to_meta.get("lon")]
-            ride_group["arrival_epoch"]=e["arr"];ride_group["minutes"]=max(1,int(round((ride_group["arrival_epoch"]-ride_group["departure_epoch"])/60)))
+            ride_group["arrival_epoch"]=e["arr"];ride_group["arrival_time"]=datetime.fromtimestamp(e["arr"],TZ).strftime("%H:%M");ride_group["minutes"]=max(1,int(round((ride_group["arrival_epoch"]-ride_group["departure_epoch"])/60)))
             ride_group["points"].append([to_meta.get("lat"),to_meta.get("lon")])
         else:
             if ride_group: steps.append(ride_group)
