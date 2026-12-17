@@ -16,6 +16,12 @@ extractor = importlib.util.module_from_spec(spec)
 assert spec and spec.loader
 spec.loader.exec_module(extractor)
 
+VALIDATOR_SCRIPT = ROOT / "scripts" / "validate_regional_gtfs.py"
+validator_spec = importlib.util.spec_from_file_location("regional_gtfs_validator", VALIDATOR_SCRIPT)
+validator = importlib.util.module_from_spec(validator_spec)
+assert validator_spec and validator_spec.loader
+validator_spec.loader.exec_module(validator)
+
 
 def add_csv(zf, name, header, records):
     stream = io.StringIO(newline="")
@@ -62,6 +68,9 @@ class RegionalGtfsExtractTest(unittest.TestCase):
                     ["OUT1", "IN1", 2, 120], ["OTHER", "IN1", 2, 100]])
 
             counts = extractor.extract(source, output)
+            validation = validator.validate(output)
+            self.assertTrue(validation["valid"])
+            self.assertEqual(validation["counts"]["stop_times.txt"], 3)
             self.assertEqual(counts["selected_trips"], 1)
             self.assertEqual(counts["selected_routes"], 1)
             self.assertEqual(counts["selected_stops_in_full_trips"], 3)
